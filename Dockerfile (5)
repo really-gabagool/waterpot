@@ -1,0 +1,26 @@
+# One image for every WATERPOT Python service (sim, pcom, enip, modbus, hmi, gateway).
+# Each compose service just runs a different module.
+FROM python:3.12-slim
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends fonts-dejavu-core openssl tini \
+ && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir redis==5.* pillow==11.* numpy==2.* pycryptodome==3.*
+
+RUN useradd -r -u 10001 -d /app -s /usr/sbin/nologin waterpot
+WORKDIR /app
+COPY common/ common/
+COPY plant/ plant/
+COPY pcom/ pcom/
+COPY enip/ enip/
+COPY modbus/ modbus/
+COPY hmi/ hmi/
+COPY gateway/ gateway/
+RUN touch common/__init__.py plant/__init__.py pcom/__init__.py enip/__init__.py \
+          modbus/__init__.py hmi/__init__.py gateway/__init__.py
+
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
+    WATERPOT_CONFIG=/etc/waterpot/site.toml WATERPOT_LOG_DIR=/logs WATERPOT_STDOUT=0
+USER waterpot
+ENTRYPOINT ["/usr/bin/tini", "--", "python", "-m"]

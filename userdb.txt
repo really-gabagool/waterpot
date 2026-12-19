@@ -1,0 +1,9 @@
+# user:x:password   (! = always reject, * = any password)
+# Router-style credentials that botnets and humans try first.
+root:x:!root
+root:x:!123456
+root:x:!password
+admin:x:admin
+admin:x:1234
+admin:x:!password
+admin:x:!admin123

@@ -1,0 +1,149 @@
+# WATERPOT - water-sector ICS honeypot
+# Sized for 2 vCPU / 4 GB. See README.md before bringing this up.
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  tmpfs: ["/tmp:size=16m"]
+  restart: unless-stopped
+  sysctls:
+    net.ipv4.ip_unprivileged_port_start: "0"   # bind 80/443/502 as non-root
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+x-emulator: &emulator
+  <<: *hardening
+  image: waterpot:latest
+  build: .
+  depends_on: [state, sim]
+  networks: [hp, plant]
+  volumes:
+    - ./config/site.toml:/etc/waterpot/site.toml:ro
+    - ./logs:/logs
+
+services:
+  # ---------------------------------------------------------------- state
+  state:
+    <<: *hardening
+    image: redis:7-alpine
+    user: "999:999"          # skip the entrypoint's chown/su-exec (no caps needed)
+    command: ["redis-server", "--save", "300", "1", "--appendonly", "no",
+              "--maxmemory", "64mb", "--protected-mode", "no"]
+    volumes: ["./data/redis:/data"]
+    networks: [plant]
+    mem_limit: 96m
+    sysctls: {}
+
+  sim:
+    <<: *emulator
+    command: ["plant.sim"]
+    depends_on: [state]
+    networks: [plant]
+    mem_limit: 96m
+
+  # ---------------------------------------------------------------- PLCs
+  pcom:          # Unitronics Vision V570 (booster pumps)
+    <<: *emulator
+    command: ["pcom.pcom_server"]
+    ports: ["20256:20256/tcp"]
+    mem_limit: 96m
+
+  enip:          # Allen-Bradley CompactLogix 1769-L33ER (chlorination)
+    <<: *emulator
+    command: ["enip.enip_server"]
+    ports: ["44818:44818/tcp", "44818:44818/udp", "2222:2222/udp"]
+    mem_limit: 128m
+
+  modbus:        # Schneider M221 (Well 4)
+    <<: *emulator
+    command: ["modbus.modbus_server"]
+    ports: ["502:502/tcp"]
+    mem_limit: 96m
+
+  # ---------------------------------------------------------------- HMI
+  hmi:           # VNC HMI, live process graphic
+    <<: *emulator
+    command: ["hmi.vnc_server"]
+    ports: ["5900:5900/tcp"]
+    mem_limit: 256m
+
+  # ---------------------------------------------------------------- gateway
+  gateway:       # cellular router web UI
+    <<: *emulator
+    command: ["gateway.gateway"]
+    ports: ["80:80/tcp", "443:443/tcp"]
+    environment: [WATERPOT_DATA=/data]
+    volumes:
+      - ./config/site.toml:/etc/waterpot/site.toml:ro
+      - ./logs:/logs
+      - ./data/gateway:/data
+    mem_limit: 96m
+
+  cowrie:        # router SSH/Telnet (Dropbear/BusyBox persona)
+    image: ${COWRIE_IMAGE:-cowrie/cowrie:latest}
+    restart: unless-stopped
+    read_only: false
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    networks: [hp]
+    ports: ["22:2222/tcp", "23:2223/tcp"]
+    mem_limit: 384m
+    env_file: [./cowrie/cowrie.env]
+    volumes:
+      - ./cowrie/userdb.txt:/cowrie/cowrie-git/etc/userdb.txt:ro
+      - ./logs/cowrie:/cowrie/cowrie-git/var/log/cowrie
+      - ./data/cowrie-dl:/cowrie/cowrie-git/var/lib/cowrie/downloads
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # ---------------------------------------------------------------- sensor
+  zeek:          # passive capture + ICS protocol logs (CISA ICSNPP parsers)
+    build: ./sensor/zeek
+    image: waterpot-zeek:latest
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    environment:
+      - ZEEK_IFACE=${ZEEK_IFACE:-eth0}
+      - ZEEK_PUBLIC_IP=${ZEEK_PUBLIC_IP:-}
+      - CAPTURE_EXCLUDE=${PCAP_EXCLUDE:-port 41641 or port 52222}
+      - CAPTURE_FILTER=${CAPTURE_FILTER:-}
+    volumes:
+      - ./logs/zeek:/logs
+    mem_limit: 1g
+    cpus: 1.0
+
+  pcap:          # rolling full-packet capture (hourly files, 7-day ring)
+    image: waterpot-zeek:latest
+    pull_policy: never        # built by the zeek service
+    restart: unless-stopped
+    network_mode: host
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, NET_ADMIN]
+    entrypoint: ["/usr/local/bin/pcap.sh"]
+    environment:
+      - ZEEK_IFACE=${ZEEK_IFACE:-eth0}
+      - ZEEK_PUBLIC_IP=${ZEEK_PUBLIC_IP:-}
+      - CAPTURE_EXCLUDE=${PCAP_EXCLUDE:-port 41641 or port 52222}
+      - CAPTURE_FILTER=${CAPTURE_FILTER:-}
+    volumes:
+      - ./logs/pcap:/pcap
+    mem_limit: 128m
+    depends_on: [zeek]
+
+networks:
+  hp:            # internet-facing emulators; egress blocked by host/firewall.sh
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.name: br-waterpot
+    ipam:
+      config: [{subnet: 172.30.50.0/24}]
+  plant:         # emulators <-> redis only, no route out at all
+    internal: true
+    driver: bridge

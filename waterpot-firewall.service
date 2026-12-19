@@ -1,0 +1,14 @@
+[Unit]
+Description=WATERPOT container egress lock-down
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+# wait for the compose bridge to come back after a reboot
+ExecStartPre=/bin/sh -c 'for i in $(seq 1 60); do ip link show br-waterpot >/dev/null 2>&1 && exit 0; sleep 2; done; exit 1'
+ExecStart=/opt/waterpot/host/firewall.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

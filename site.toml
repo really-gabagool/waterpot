@@ -1,0 +1,110 @@
+# ---------------------------------------------------------------------------
+# WATERPOT site persona
+#
+# Everything a scanner can see comes from this file. CHANGE EVERY SERIAL,
+# NAME AND VERSION before you deploy, and use different values on every
+# sensor, so your sensors can't be fingerprinted as a set.
+#
+# Keep the utility fictional. Don't use the name of a real water authority.
+#
+# deploy.sh runs tools/persona.py, which replaces every CHANGE-ME value with a
+# random, consistent station identity. If you start the stack by hand, run
+#   python3 tools/persona.py config/site.toml --sensor-name <your-sensor>
+# first, or the devices will literally announce "CHANGE-ME".
+# ---------------------------------------------------------------------------
+
+[site]
+sensor_name   = "CHANGE-ME"                       # appears in every log line
+utility       = "CHANGE-ME Water Authority" # fictional
+station       = "CHANGE-ME Booster & Chlorination Station"
+station_short = "CHANGE_ME_BPS"
+well_no       = 4                # raw-water well number shown on the HMI, tags, router page
+timezone      = "America/New_York"
+# Seconds of "time already running" when the stack first starts (makes
+# uptime counters look like a device that's been on for weeks).
+initial_uptime_s = 3_888_000   # seconds; randomized by tools/persona.py
+
+[network]
+# The "private" LAN behind the router. The router's port-forward page and the
+# CompactLogix's self-reported IP are both derived from this.
+lan_prefix = "192.168.10"
+
+[redis]
+host = "state"
+port = 6379
+
+[limits]
+max_conns_total  = 64     # per service
+max_conns_per_ip = 6
+idle_timeout_s   = 180
+max_frame_bytes  = 65536
+
+# --- Unitronics Vision V570 (booster pump controller) ----------------------
+[pcom]
+port       = 20256
+unit_id    = "00"
+# Model code / HW / OS as returned by the ASCII "ID" command.
+# Layout parsed by public scanners: model(6) hw(1) os_major(3) os_minor(3) os_build(2)
+model_code = "530901"          # reported as V570-57-T20 by common scanners
+hw_version = "2"
+os_major   = "003"
+os_minor   = "028"
+os_build   = "06"
+plc_name   = "CHANGE-ME"        # binary cmd 0x0C (Get PLC Name)
+
+# --- Allen-Bradley CompactLogix 5370 (chlorination / station control) ------
+[enip]
+port          = 44818
+vendor_id     = 1              # Rockwell Automation/Allen-Bradley
+device_type   = 14             # Programmable Logic Controller
+# VERIFY product_code against the 1769-L33ER EDS file (ProdCode=) before
+# deploying; a wrong value is a fingerprint.
+product_code  = 155
+rev_major     = 32
+rev_minor     = 13
+serial        = 0x00000000
+product_name  = "1769-L33ER/A LOGIX5333ER"
+program_name  = "CHANGE_ME"   # controller name (class 0x64)
+# Advertised IP in ListIdentity. Real devices report their *private* IP
+# behind the router's port forward, which is exactly what you want here.
+advertised_ip = "192.168.10.20"   # keep = <lan_prefix>.20
+
+# --- Schneider Modicon M221 (raw-water well pump) -------------------------
+[modbus]
+port           = 502
+unit_id        = 1
+vendor_name    = "Schneider Electric"
+product_code   = "TM221CE24T"
+revision       = "V1.10.2.0"
+vendor_url     = "http://www.schneider-electric.com"
+product_name   = "M221 Logic Controller"
+model_name     = "TM221CE24T"
+app_name       = "CHANGE_ME"
+# Unit IDs that answer. Others get silence (a sweep of all 247 IDs that
+# all answer is a classic honeypot tell).
+answer_unit_ids = [0, 1, 255]
+
+# --- Station HMI over VNC ---------------------------------------------------
+[vnc]
+port          = 5900
+desktop_name  = "CHANGE-ME-HMI"
+node_name     = "CHANGE-ME-HMI"   # shown in the HMI footer
+width         = 1024
+height        = 768
+# Passwords that "work". VNC only uses the first 8 chars. Every attempt is
+# logged and checked against tools/vnc_wordlist.txt so you learn what was
+# tried, even for failed logins.
+accept_passwords = ["1111", "password"]
+# Set to true to let people in without a password (very common in the wild,
+# but gets noisy fast).
+no_auth = false
+
+# --- Gateway (cellular router persona, fictional brand) ---------------------
+[gateway]
+http_port   = 80
+https_port  = 443
+brand       = "Northbridge"
+model       = "NB-4320 LTE Industrial Router"
+firmware    = "4.2.11 build 2318"
+hostname    = "change-me-gw"
+carrier     = "LTE CAT-4"
